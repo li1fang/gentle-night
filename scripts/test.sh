@@ -25,7 +25,13 @@ elif [[ "${GITHUB_ACTIONS:-}" == true ]]; then
         .build/debug/GentleNight --self-test
         if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] && \
             [[ "$(xcrun swift -e 'import AppKit; print(!NSScreen.screens.isEmpty)')" == true ]]; then
-            python3 scripts/test-windows.py
+            if xcrun swift scripts/probe-presentation.swift; then
+                python3 scripts/test-windows.py
+            else
+                status=$?
+                if [[ "$status" != 77 ]]; then exit "$status"; fi
+                printf 'WINDOW SKIP: independent MetalKit control received no positive presentation times.\n'
+            fi
         else
             printf 'WINDOW SKIP: requires a GitHub-hosted graphical session.\n'
         fi

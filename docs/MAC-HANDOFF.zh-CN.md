@@ -48,6 +48,7 @@ python3 scripts/test-windows.py --soak 200 | tee "test-results/soak-$(date -u +%
 
 ## 失败时怎么定位
 
+- 如果各屏展示计数全为零，运行 `xcrun swift scripts/probe-presentation.swift`。这是独立的 MetalKit 对照窗口。退出码 77 代表 GPU 完成了工作但未取得有效展示时间戳，记录为环境待核。本地验收仍须让应用窗口测试通过。
 - 关注 `Slow Metal draw`。目前在主线程逐屏调用 `nextDrawable()`，单窗耗时超过 100 ms 会在加速或窗口测试中记录。若拔插或恢复时出现跨屏停顿，记录耗时和屏幕序号，再评估异步取帧与每屏在途帧限制。
 - `Entry.swift` 负责通知、窗口、指针和断言。`WindowSmoke.swift` 负责逐窗证据和故障注入。`FrameTracker.swift` 负责黑帧重试与旧回调隔离。模拟跳过绘制与丢弃确认不能覆盖真实 GPU 驱动故障。
 - 有需要时从当前工作树创建新的本地修复分支，先补失败用例，再修复并复测。不要直接向 main 或贡献者仓库推送。

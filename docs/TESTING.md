@@ -13,7 +13,7 @@ The script checks:
 5. The window driver runs bounded four-second cycles. See the acceptance criteria below.
 6. Release packaging, plist validation and ad-hoc signature verification.
 
-By default, `bash scripts/test.sh` runs script syntax, Swift, CLI, build and packaging checks. GitHub Actions also probes for a default Metal device and runs the offscreen test if available. On a GitHub-hosted runner with Metal and a graphical screen, it also runs the window driver. Check logs for explicit skips. Neither audio playback nor full-screen tests run in CI.
+By default, `bash scripts/test.sh` runs script syntax, Swift, CLI, build and packaging checks. GitHub Actions also probes for a default Metal device and runs the offscreen test if available. On a GitHub-hosted runner with Metal and a graphical screen, a separate 64×64 MetalKit control checks presentation timestamps using the standard view delegate. If the GPU completes work but no positive presentation time is observed, CI prints `WINDOW SKIP`. Otherwise the window driver must pass. Local `--with-display` always requires the real window test. Check logs for explicit skips. Neither audio playback nor full-screen tests run in CI.
 
 ## Per-window acceptance
 
