@@ -54,8 +54,11 @@ import MetalKit
     }
 }
 
-let app = NSApplication.shared
-app.setActivationPolicy(.accessory)
-let probe = Probe()
-app.delegate = probe
-app.run()
+DispatchQueue.global().asyncAfter(deadline: .now() + 15) { exit(124) }
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let probe = Probe()
+    app.delegate = probe
+    withExtendedLifetime(probe) { app.run() }
+}
