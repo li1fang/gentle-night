@@ -8,6 +8,7 @@ Gentle Night is a free, MIT-licensed macOS menu-bar screen dimmer for idle OLED 
 | Understand behavior, privacy and limitations | [FAQ](FAQ.md) · [中文常见问题](FAQ.zh-CN.md) |
 | Understand probabilistic pixel disappearance | [Visual design and model](DESIGN.md) |
 | Run accelerated checks | [Testing](TESTING.md) |
+| Validate multiple displays on a Mac | [本地 Codex 交接](MAC-HANDOFF.zh-CN.md) |
 | See what was actually verified | [Candidate validation](VALIDATION.md) |
 | Follow the implementation plan | [Native prototype plan](IMPLEMENTATION.md) |
 | Make a contribution | [Contributing](../CONTRIBUTING.md) |

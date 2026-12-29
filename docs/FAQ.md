@@ -8,6 +8,12 @@ Yes. Gentle Night is a macOS screen-dimming app that draws a visual overlay over
 
 macOS can still run its own screensaver according to system settings. Gentle Night does not change those settings or override a manual lock. It is not a privacy or security lock.
 
+## Which displays will dim?
+
+Use **Displays to dim** to select individual screens. New displays with a UUID start checked. Exclusions are stored locally by UUID and survive a restart or reconnect when macOS reports the same identifier. A screen without an identifier appears as unavailable and is left alone. Timing and effect are shared. With nothing selected, the app leaves the pointer alone and releases its idle display sleep assertion.
+
+Changing selection, resolution or layout clears the current fade on all screens and starts a fresh idle interval. The same reset applies on wake and session return. Experimental cursor hiding is requested only while the pointer lies over a masked display outside recovery. macOS controls pointer visibility globally.
+
 ## Does it work with an LG OLED TV used as a Mac monitor?
 
 That is one of the intended use cases. The overlay does not depend on DDC/CI hardware brightness control, so it does not require the TV to expose a brightness command to macOS. A bounded native test has run on the developer's LG TV setup; that is not certification for every LG model or connection path.

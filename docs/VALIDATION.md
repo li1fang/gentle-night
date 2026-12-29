@@ -1,6 +1,8 @@
 # Native candidate validation
 
-Local execution, November 3, 2026:
+## Historical local run, November 3, 2026
+
+This receipt predates per-display windows. Use [current acceptance criteria](TESTING.md) and the [Mac handoff](MAC-HANDOFF.zh-CN.md) for the new implementation.
 
 - Nine Swift model/session tests passed, including a virtual hour and proportional recovery under repeated input.
 - CLI timeline / invalid-input checks passed.

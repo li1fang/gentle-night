@@ -88,11 +88,11 @@ The dissolve uses a fixed threshold for each render pixel throughout one fade cy
 
 | Topic | Current behavior |
 | --- | --- |
-| Locking and sleep | Does not lock the session or disconnect the display. Automatic mode temporarily prevents idle display/system sleep; quit releases it. |
+| Locking and sleep | Does not lock the session or disconnect the display. In an active session, automatic mode requests idle display sleep prevention while at least one display is selected. Clearing the selection or quitting releases the request. |
 | macOS screensaver | Global screensaver and password settings are unchanged. Configure automatic screensavers separately. |
 | Audio | Reads output-stream status without recording audio. Silent video can still hold an output stream open. Unavailable metadata conservatively holds visibility when audio hold is on. |
 | Permissions | Does not request Screen Recording, System Audio Recording, or Accessibility permission. |
-| Displays | Dims every connected display by default. Use **Displays to dim** in the menu to choose which ones; timing and effect are shared. |
+| Displays | Choose displays under **Displays to dim**. Identifiable displays default to on and share timing and effect. [Selection and reconnect behavior](docs/FAQ.md#which-displays-will-dim). |
 | Screenshots / OCR | Visual automation may capture the overlay. Compatibility must be checked with your own tools. |
 | OLED pixels | Binary render pixels may be blended by display scaling. One-to-one panel mapping, HDR behavior and physical black level still need verification. |
 | Protection | Designed to reduce visible static content during idle periods; no burn-in prevention, measured power saving or lifespan benefit is guaranteed. |
@@ -113,7 +113,7 @@ bash scripts/test.sh --with-display
 bash scripts/test.sh --full-screen
 ```
 
-The suite includes a virtual hour, nine Swift tests, 126 GPU renders and bounded window checks. Graphical tests are deliberately omitted in CI. Logs are written to `test-results/`. Read [testing and manual acceptance](docs/TESTING.md) and [recorded candidate validation](docs/VALIDATION.md) for the evidence and its limits.
+The suite covers a virtual hour, display policy, 126 offscreen GPU renders and per-window presentation. Hosted CI probes Metal and desktop availability. Check the log for skipped tests. Logs are written to `test-results/`. Read [testing and manual acceptance](docs/TESTING.md) and [recorded candidate validation](docs/VALIDATION.md) for the evidence and its limits.
 
 ## Questions people ask
 
@@ -127,5 +127,9 @@ The suite includes a virtual hour, nine Swift tests, 126 GPU renders and bounded
 Useful contributions include reproducible display compatibility reports, clearer setup instructions, renderer improvements and accessibility feedback. Start with [contributing](CONTRIBUTING.md), [report a bug](https://github.com/li1fang/gentle-night/issues/new?template=bug_report.yml), or [suggest an improvement](https://github.com/li1fang/gentle-night/issues/new?template=feature_request.yml).
 
 The next priorities are display scaling / HDR validation, cursor behavior, audio heuristics, and visual-automation compatibility. Blue-noise thresholds, per-display timing/effect profiles and signed distribution are future work.
+
+## Contributors
+
+Thanks to [jhpinder](https://github.com/jhpinder) for [display selection, secondary-screen placement and the Metal fade fix](https://github.com/li1fang/gentle-night/pull/3), including testing on three displays.
 
 [MIT license](LICENSE) · [Security policy](SECURITY.md) · [Documentation index](docs/README.md)

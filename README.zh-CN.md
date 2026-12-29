@@ -83,11 +83,11 @@ open "dist/Gentle Night.app"
 
 | 方面 | 当前行为 |
 | --- | --- |
-| 锁屏与休眠 | 不主动锁屏或断开显示器；开启自动模式会临时防止空闲显示器／系统休眠，退出时释放。 |
+| 锁屏与休眠 | 不主动锁屏或断开显示器。会话活跃、自动模式开启且有选中屏幕时，应用会请求阻止显示器空闲休眠。全部取消或退出即释放。 |
 | 系统屏保 | 不修改系统屏保、密码设置；自动屏保需单独配置。 |
 | 音频 | 不录音，只读取输出流状态。静音视频仍可能保持输出流活跃；状态不可用时，开启音频保持会保守地保持画面可见。 |
 | 权限 | 不申请录屏、系统音频录制或辅助功能权限。 |
-| 多显示器 | 默认覆盖所有已连接的显示器，可在菜单 **Displays to dim** 中勾选；时间和效果为共用设置。 |
+| 多显示器 | 可识别的显示器默认选中。通过 **Displays to dim** 调整，时间和效果共用。[选择和重连规则](docs/FAQ.zh-CN.md#如何选择显示器) |
 | 截图和 OCR | 视觉自动化可能捕获遮罩，需要按工具验证。 |
 | OLED 像素 | 显示缩放可能混合二值渲染像素；物理像素一一映射、HDR 和实际黑位仍待验证。 |
 | 保护收益 | 目标是减少空闲时可见的静态内容，不保证防烧屏、实际节电或寿命收益。 |
@@ -108,7 +108,7 @@ bash scripts/test.sh --with-display
 bash scripts/test.sh --full-screen
 ```
 
-测试涵盖虚拟一小时、9 项 Swift 测试、126 次 GPU 渲染和有时限的窗口检查。CI 不运行图形测试；日志保存在 `test-results/`。详见[测试与手动验收](docs/TESTING.md)和[已记录的候选验证](docs/VALIDATION.md)。
+测试涵盖虚拟一小时、显示器选择、126 次离屏 GPU 渲染和逐窗口展示检查。托管 CI 根据 Metal 和图形桌面的可用性运行。跳过项见日志，保存在 `test-results/`。详见[测试与手动验收](docs/TESTING.md)和[已记录的候选验证](docs/VALIDATION.md)。
 
 ## 常见问题与参与贡献
 
@@ -117,5 +117,9 @@ bash scripts/test.sh --full-screen
 欢迎提交可复现的显示兼容性报告、改进使用说明或参与渲染和无障碍工作。先读[贡献指南](CONTRIBUTING.md)，再[报告问题](https://github.com/li1fang/gentle-night/issues/new?template=bug_report.yml)或[建议功能](https://github.com/li1fang/gentle-night/issues/new?template=feature_request.yml)。
 
 下一步重点是显示缩放／HDR、光标、音频判断和视觉自动化兼容。蓝噪声、各显示器独立的时间／效果配置和正式签名分发属于后续工作。
+
+## 贡献者
+
+感谢 [jhpinder](https://github.com/jhpinder) 带来[多显示器选择、副屏定位修复和 Metal 渐变修复](https://github.com/li1fang/gentle-night/pull/3)，并在三台显示器上测试。
 
 [MIT 许可](LICENSE) · [安全策略](SECURITY.md) · [文档索引](docs/README.md)
