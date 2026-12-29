@@ -24,13 +24,13 @@ struct MaskUniforms {
         descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
         pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
     }
-    func encode(texture: MTLTexture, uniforms: MaskUniforms, command: MTLCommandBuffer) {
+    func encode(texture: MTLTexture, uniforms: MaskUniforms, command: MTLCommandBuffer) -> Bool {
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = texture
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .store
         pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
-        guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
+        guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return false }
         var values = uniforms
         var size = SIMD2<Float>(Float(texture.width), Float(texture.height))
         encoder.setRenderPipelineState(pipeline)
@@ -38,16 +38,18 @@ struct MaskUniforms {
         encoder.setFragmentBytes(&size, length: MemoryLayout<SIMD2<Float>>.stride, index: 1)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
+        return true
     }
     /// `onPresented` runs on the main actor only if the frame actually reached the display.
-    @discardableResult func draw(view: MTKView, uniforms: MaskUniforms, onPresented: @escaping @MainActor @Sendable () -> Void) -> Bool {
+    @discardableResult func draw(view: MTKView, uniforms: MaskUniforms, onPresented: @escaping @MainActor @Sendable (Double) -> Void) -> Bool {
         // Not view.currentDrawable: outside MTKView's own draw cycle it keeps returning the first,
         // already-presented drawable, so only one frame would ever reach the screen.
         guard let layer = view.layer as? CAMetalLayer, let drawable = layer.nextDrawable(), let command = queue.makeCommandBuffer() else { return false }
-        encode(texture: drawable.texture, uniforms: uniforms, command: command)
+        guard encode(texture: drawable.texture, uniforms: uniforms, command: command) else { return false }
         drawable.addPresentedHandler { @Sendable presented in
-            guard presented.presentedTime > 0 else { return }
-            Task { @MainActor in onPresented() }
+            let time = presented.presentedTime
+            guard time > 0 else { return }
+            Task { @MainActor in onPresented(time) }
         }
         command.present(drawable); command.commit()
         return true
@@ -84,7 +86,7 @@ struct MaskUniforms {
     }
     private func renderBytes(_ texture: MTLTexture, uniforms: MaskUniforms) throws -> [UInt8] {
         guard let command = queue.makeCommandBuffer() else { throw failure("No command buffer") }
-        encode(texture: texture, uniforms: uniforms, command: command)
+        guard encode(texture: texture, uniforms: uniforms, command: command) else { throw failure("No encoder") }
         command.commit(); command.waitUntilCompleted()
         guard command.status == .completed else { throw failure(command.error?.localizedDescription ?? "GPU failed") }
         var bytes = [UInt8](repeating: 0, count: texture.width * texture.height * 4)

@@ -14,10 +14,12 @@ try:
     output, _ = process.communicate(timeout=53)
     print(output, end='')
     assert process.returncode == 0, process.returncode
-    assert 'actual idle reached black endpoint' in output, 'No full-black endpoint observed (user activity may have interrupted the test); do not retry automatically'
+    assert re.search(r'LIVE SESSION: black presented on all [1-9]\d* selected displays\.', output), (
+        'Missing per-window black presentation evidence. Check selection and input, do not retry automatically'
+    )
     after = subprocess.check_output(['pmset', '-g', 'assertions'], text=True)
     assert not re.search(pattern, after), 'Power assertion remained after exit'
-    print('LIVE PASS: actual aggregate idle reached full black; bounded automatic exit; power assertion released.')
+    print('LIVE PASS: black presentation confirmed on each selected display; bounded automatic exit; power assertion released.')
 finally:
     if process.poll() is None:
         process.terminate()

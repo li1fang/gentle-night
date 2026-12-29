@@ -4,39 +4,6 @@ import CoreGraphics
 import IOKit.pwr_mgt
 import GentleNightCore
 
-/// One click-through mask window covering one display.
-@MainActor final class Overlay {
-    let window: NSWindow
-    let view: MTKView
-    var lastDraw = -1.0
-    var lastProgress: Float = -1
-    init(frame: NSRect, device: MTLDevice) {
-        // `frame` is in global coordinates. Do not pass `screen:` here: that initializer treats
-        // contentRect as screen-relative and would offset the window twice on secondary displays.
-        window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.backgroundColor = .clear; window.isOpaque = false; window.hasShadow = false
-        window.level = .screenSaver; window.ignoresMouseEvents = true
-        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        view = MTKView(frame: NSRect(origin: .zero, size: frame.size), device: device)
-        view.colorPixelFormat = .bgra8Unorm; view.isPaused = true; view.enableSetNeedsDisplay = false
-        view.clearColor = MTLClearColorMake(0,0,0,0)
-        view.wantsLayer = true; view.layer?.isOpaque = false
-        window.contentView = view
-        window.setFrame(frame, display: false)
-    }
-    func close() { window.orderOut(nil); window.close() }
-}
-
-extension NSScreen {
-    /// Stable across reconnects and restarts, unlike CGDirectDisplayID.
-    var displayKey: String? {
-        guard let id = deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
-              let uuid = CGDisplayCreateUUIDFromDisplayID(id.uint32Value)?.takeRetainedValue() else { return nil }
-        return CFUUIDCreateString(nil, uuid) as String
-    }
-}
-
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     let renderer: Renderer
     let defaults = UserDefaults.standard
@@ -50,28 +17,27 @@ extension NSScreen {
     var previewStart: Double?
     var previewRecovery: (Double, Double)?
     var seed = UInt32.random(in: 1...UInt32.max)
-    var presentedFrames = 0
+    var activity = DisplayActivity()
     var lastAudioCheck = -1.0
     var audioActive: Bool? = false
-    var smoke: Bool
+    let smoke: WindowSmoke?
     let accelerated = CommandLine.arguments.contains("--accelerated")
-    var smokeStart = 0.0
-    var smokeOriginalApp: pid_t?
-    var smokePassed = true
+    var sessionStart = 0.0
     var sawBlack = false
-    var sawClear = false
     var enabled: Bool { accelerated || defaults.bool(forKey: "enabled") }
     var mode: UInt32 { UInt32(max(0, min(2, defaults.integer(forKey: "mode")))) }
     /// Stores exclusions so newly connected displays dim by default.
-    var excludedDisplays: Set<String> { Set(defaults.stringArray(forKey: "excludedDisplays") ?? []) }
+    var selection: DisplaySelection {
+        DisplaySelection(excluded: Set(defaults.stringArray(forKey: "excludedDisplays") ?? []))
+    }
     var selectedScreens: [NSScreen] {
-        let excluded = excludedDisplays
-        return NSScreen.screens.filter { screen in screen.displayKey.map { !excluded.contains($0) } ?? true }
+        let current = selection
+        return NSScreen.screens.filter { current.includes($0.displayKey) }
     }
     var now: Double { ProcessInfo.processInfo.systemUptime }
 
     init(renderer: Renderer, smoke: Bool) {
-        self.renderer = renderer; self.smoke = smoke
+        self.renderer = renderer; self.smoke = smoke ? WindowSmoke() : nil
         super.init()
         defaults.register(defaults: ["enabled": false, "mode": 2, "startMinutes": 10.0, "blackMinutes": 60.0, "recoverySeconds": 0.8, "audioHold": true, "hideCursor": false])
         reloadSchedule()
@@ -80,29 +46,24 @@ extension NSScreen {
         if accelerated { engine = SessionEngine(schedule: try! FadeSchedule(startAfter: 3, blackAfter: 12), now: now); return }
         engine = SessionEngine(schedule: (try? FadeSchedule(startAfter: defaults.double(forKey: "startMinutes")*60, blackAfter: defaults.double(forKey: "blackMinutes")*60, maximumRecoveryDuration: defaults.double(forKey: "recoverySeconds"))) ?? .standard, now: now)
     }
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        let workspace = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification,
+                     NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification,
+                     NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+            workspace.addObserver(self, selector: #selector(activityChanged(_:)), name: name, object: nil)
+        }
+    }
     func applicationDidFinishLaunching(_ notification: Notification) {
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         status.button?.title = "☾"
         rebuildMenu()
-        smokeStart = now
         NotificationCenter.default.addObserver(self, selector: #selector(displayChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
-        let workspace = NSWorkspace.shared.notificationCenter
-        workspace.addObserver(self, selector: #selector(suspend), name: NSWorkspace.willSleepNotification, object: nil)
-        workspace.addObserver(self, selector: #selector(suspend), name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
-        workspace.addObserver(self, selector: #selector(suspend), name: NSWorkspace.didWakeNotification, object: nil)
-        if smoke {
-            smokeOriginalApp = NSWorkspace.shared.frontmostApplication?.processIdentifier
-            smokeStart = now
-            // Windows are created but never shown: checks placement on every connected display.
-            for screen in NSScreen.screens {
-                let overlay = Overlay(frame: screen.frame, device: renderer.device)
-                if overlay.window.frame != screen.frame {
-                    smokePassed = false
-                    print("Overlay misplaced on \(screen.localizedName): \(overlay.window.frame), expected \(screen.frame)")
-                }
-                overlay.close()
-            }
-            engine = SessionEngine(schedule: try! FadeSchedule(startAfter: 0.2, blackAfter: 1.2), now: smokeStart)
+        sessionStart = now
+        if let smoke {
+            smoke.prepare(device: renderer.device)
+            sessionStart = now
+            engine = SessionEngine(schedule: WindowSmoke.schedule, now: sessionStart)
         }
         updatePower()
         scheduleTick(after: 0.05)
@@ -115,25 +76,33 @@ extension NSScreen {
     }
     func tick() {
         let time = now
-        if accelerated && time-smokeStart >= 45 {
+        if accelerated && time-sessionStart >= 45 {
             print("LIVE SESSION: black endpoint observed = \(sawBlack); terminating and clearing overlay."); fflush(stdout)
             NSApplication.shared.terminate(nil); return
         }
         var u = 0.0
-        if smoke {
-            let elapsed = time - smokeStart
-            let fakeIdle = elapsed < 1.5 ? elapsed : max(0, elapsed - 1.5)
-            engine.update(now: time, inputIdle: fakeIdle, paused: elapsed >= 2.5)
-            u = engine.progress
-            sawBlack = sawBlack || u == 1
-            sawClear = sawClear || (elapsed > 2.4 && u == 0)
-            if NSWorkspace.shared.frontmostApplication?.processIdentifier != smokeOriginalApp { smokePassed = false }
-            if elapsed >= 3 {
-                clear(); timer?.invalidate()
-                let pass = smokePassed && sawBlack && sawClear && presentedFrames > 5 && overlays.isEmpty && !cursorHidden && assertion == 0
-                print(pass ? "WINDOW PASS: accelerated fade/black/recovery, focus preserved, window removed, no cursor or power assertion leak." : "WINDOW FAIL: focus, placement, presentation or lifecycle invariant (\(presentedFrames) frames displayed)")
-                fflush(stdout); exit(pass ? 0 : 1)
+        if let smoke {
+            let elapsed = time - sessionStart
+            smoke.checkFocus()
+            if elapsed >= 4 {
+                // Check natural removal before any forced cleanup can hide a failure.
+                let clean = overlays.isEmpty && engine.progress == 0 && !cursorHidden && assertion == 0
+                if !smoke.finishCycle(clean: clean) {
+                    clear()
+                    exit(1)
+                }
+                if smoke.finished { exit(0) }
+                sessionStart = now
+                engine.reset(now: sessionStart)
+                scheduleTick(after: 0.05)
+                return
             }
+            let fakeIdle = elapsed < 2.4 ? elapsed : elapsed - 2.4
+            engine.update(now: time, inputIdle: fakeIdle, paused: elapsed >= 3.3)
+            u = engine.progress
+        } else if !activity.active {
+            // Keep the bounded accelerated session clock running while suspended.
+            u = 0
         } else if let start = previewStart {
             let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
             if time-start > 0.3 && idle < time-start-0.15 && previewRecovery == nil {
@@ -154,46 +123,63 @@ extension NSScreen {
             engine.update(now: time, inputIdle: idle, audio: audioActive != false, paused: time < pausedUntil)
             u = engine.progress
         }
+        let recovering = engine.recovering || previewRecovery != nil
         if u > 0 {
             if overlays.isEmpty { createOverlays() }
-            if !smoke && !overlays.isEmpty && defaults.bool(forKey: "hideCursor") && !cursorHidden {
-                cursorHidden = CGDisplayHideCursor(CGMainDisplayID()) == .success
-            }
-            let recovering = engine.recovering || previewRecovery != nil
-            if recovering && cursorHidden { CGDisplayShowCursor(CGMainDisplayID()); cursorHidden = false }
-            let minimumInterval = recovering ? 1.0/60 : (previewStart != nil || smoke ? 1.0/30 : 1)
-            for overlay in overlays where Float(u) != overlay.lastProgress && (time-overlay.lastDraw >= minimumInterval || u == 1) {
-                if renderer.draw(view: overlay.view, uniforms: .init(progress: Float(u), mode: mode, seed: seed), onPresented: { [weak self] in self?.presentedFrames += 1 }) {
-                    overlay.lastDraw = time; overlay.lastProgress = Float(u)
-                }
-            }
-            if accelerated && !sawBlack && !overlays.isEmpty && overlays.allSatisfy({ $0.lastProgress == 1 }) {
-                sawBlack = true; print("LIVE SESSION: actual idle reached black endpoint; GPU frame submitted."); fflush(stdout)
+            let requested = smoke == nil && defaults.bool(forKey: "hideCursor")
+            let covered = requested && overlays.contains { $0.window.frame.contains(NSEvent.mouseLocation) }
+            setCursorHidden(activity.shouldHideCursor(requested: requested, recovering: recovering, pointerCovered: covered))
+            let interval = recovering ? 1.0/60 : (previewStart != nil || smoke != nil ? 1.0/30 : 1)
+            draw(progress: Float(u), recovering: recovering, time: time, interval: interval)
+            if accelerated && u == 1 && !sawBlack && !overlays.isEmpty && overlays.allSatisfy({ $0.frames.blackPresented }) {
+                sawBlack = true
+                print("LIVE SESSION: black presented on all \(overlays.count) selected displays.")
+                fflush(stdout)
             }
         } else { clear() }
-        let interval = u > 0 ? ((engine.recovering || previewRecovery != nil) ? 1.0/60 : 0.1) : (smoke || previewStart != nil ? 0.05 : 1)
+        let interval = u > 0 ? (recovering ? 1.0/60 : 0.1) : (smoke != nil || previewStart != nil ? 0.05 : 1)
         scheduleTick(after: interval)
     }
+    func draw(progress: Float, recovering: Bool, time: Double, interval: Double) {
+        let uniforms = MaskUniforms(progress: progress, mode: mode, seed: seed)
+        for (index, overlay) in overlays.enumerated() {
+            guard overlay.frames.needsFrame(progress, now: time, interval: interval) else { continue }
+            if smoke?.skipDraw(index: index, frames: overlay.frames) == true { continue }
+            let submitted = renderer.draw(view: overlay.view, uniforms: uniforms) { [weak overlay, weak smoke = self.smoke] timestamp in
+                guard let overlay, !overlay.frames.closed else { return }
+                if smoke?.dropConfirmation(index: index, progress: progress) == true { return }
+                overlay.frames.presented(progress, at: timestamp, recovering: recovering)
+            }
+            if submitted { overlay.frames.submitted(progress, at: time) }
+        }
+    }
     func createOverlays() {
-        let frames: [NSRect]
-        if smoke {
-            frames = NSScreen.main.map { [NSRect(x: $0.frame.minX+40, y: $0.frame.minY+40, width: 256, height: 144)] } ?? []
-        } else { frames = selectedScreens.map(\.frame) }
+        let frames = smoke?.frames ?? selectedScreens.map(\.frame)
         overlays = frames.map { Overlay(frame: $0, device: renderer.device) }
         for overlay in overlays { overlay.window.orderFrontRegardless() }
+        smoke?.checkWindows(overlays)
+    }
+    func setCursorHidden(_ hidden: Bool) {
+        guard hidden != cursorHidden else { return }
+        let id = CGMainDisplayID()
+        let result = hidden ? CGDisplayHideCursor(id) : CGDisplayShowCursor(id)
+        // Keep ownership if showing fails, so the next clear can try again.
+        if result == .success { cursorHidden = hidden }
     }
     func clear() {
         for overlay in overlays { overlay.close() }
-        overlays = []
-        if cursorHidden { CGDisplayShowCursor(CGMainDisplayID()); cursorHidden = false }
+        if !overlays.isEmpty { smoke?.recordRemoval(overlays) }
+        overlays.removeAll()
+        setCursorHidden(false)
     }
     func updatePower() {
-        // With nothing to dim, let macOS sleep the displays normally.
-        let needed = enabled && !smoke && !selectedScreens.isEmpty
+        let needed = activity.needsPower(enabled: enabled, smoke: smoke != nil, hasSelection: !selectedScreens.isEmpty)
         if needed && assertion == 0 {
-            IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn), "Gentle Night visual idle protection" as CFString, &assertion)
+            var id: IOPMAssertionID = 0
+            let result = IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn), "Gentle Night visual idle protection" as CFString, &id)
+            if result == 0 { assertion = id }
         } else if !needed && assertion != 0 {
-            IOPMAssertionRelease(assertion); assertion = 0
+            if IOPMAssertionRelease(assertion) == 0 { assertion = 0 }
         }
     }
     func rebuildMenu() {
@@ -213,11 +199,16 @@ extension NSScreen {
         menu.addItem(.separator())
         let displays = NSMenuItem(title: "Displays to dim", action: nil, keyEquivalent: "")
         let displayMenu = NSMenu()
-        let excluded = excludedDisplays
+        let current = selection
         for screen in NSScreen.screens {
-            guard let key = screen.displayKey else { continue }
+            guard let key = screen.displayKey, !key.isEmpty else {
+                let unavailable = NSMenuItem(title: screen.localizedName + " (unavailable)", action: nil, keyEquivalent: "")
+                unavailable.isEnabled = false
+                displayMenu.addItem(unavailable)
+                continue
+            }
             let entry = NSMenuItem(title: screen.localizedName, action: #selector(toggleDisplay(_:)), keyEquivalent: "")
-            entry.target = self; entry.representedObject = key; entry.state = excluded.contains(key) ? .off : .on
+            entry.target = self; entry.representedObject = key; entry.state = current.includes(key) ? .on : .off
             displayMenu.addItem(entry)
         }
         displays.submenu = displayMenu; menu.addItem(displays)
@@ -234,13 +225,38 @@ extension NSScreen {
     @objc func changeMode(_ item: NSMenuItem) { defaults.set(item.tag, forKey: "mode"); restore(); rebuildMenu() }
     @objc func toggleDisplay(_ item: NSMenuItem) {
         guard let key = item.representedObject as? String else { return }
-        defaults.set(Array(excludedDisplays.symmetricDifference([key])).sorted(), forKey: "excludedDisplays")
+        var current = selection
+        current.toggle(key)
+        defaults.set(current.excluded.sorted(), forKey: "excludedDisplays")
         restore(); updatePower(); rebuildMenu()
     }
     @objc func toggleAudio() { defaults.set(!defaults.bool(forKey: "audioHold"), forKey: "audioHold"); lastAudioCheck = -1; restore(); rebuildMenu() }
     @objc func toggleCursor() { defaults.set(!defaults.bool(forKey: "hideCursor"), forKey: "hideCursor"); restore(); rebuildMenu() }
-    @objc func suspend() { restore() }
-    @objc func displayChanged() { restore(); updatePower(); rebuildMenu() }
+    @objc func activityChanged(_ notification: Notification) {
+        switch notification.name {
+        case NSWorkspace.willSleepNotification: activity.set(.systemSleep, blocked: true)
+        case NSWorkspace.didWakeNotification: activity.set(.systemSleep, blocked: false)
+        case NSWorkspace.screensDidSleepNotification: activity.set(.screenSleep, blocked: true)
+        case NSWorkspace.screensDidWakeNotification: activity.set(.screenSleep, blocked: false)
+        case NSWorkspace.sessionDidResignActiveNotification: activity.set(.inactiveSession, blocked: true)
+        case NSWorkspace.sessionDidBecomeActiveNotification: activity.set(.inactiveSession, blocked: false)
+        default: return
+        }
+        displayChanged()
+    }
+    @objc func displayChanged() {
+        if smoke != nil {
+            clear()
+            print("WINDOW FAIL: display or session changed during smoke test.")
+            fflush(stdout)
+            exit(1)
+        }
+        restore()
+        lastAudioCheck = -1
+        guard status != nil else { return }
+        updatePower()
+        rebuildMenu()
+    }
     @objc func settings() {
         restore()
         let alert = NSAlert(); alert.messageText = "Gentle Night timing"
