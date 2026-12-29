@@ -16,7 +16,12 @@ import GentleNightCore
     private var failed = false
     private var removals = 0
     private var screens = [NSRect]()
-    private(set) var frames = [NSRect]()
+    private var frames = [NSRect]()
+    var selection: DisplaySelection { DisplaySelection(excluded: excludeFirst ? ["0"] : []) }
+
+    static func smallRect(on screen: NSScreen) -> NSRect {
+        NSRect(x: screen.frame.minX + 40, y: screen.frame.minY + 40, width: 256, height: 144)
+    }
     var finished: Bool { remaining == 0 }
 
     func prepare(device: MTLDevice) {
@@ -38,15 +43,13 @@ import GentleNightCore
             print("MULTI-DISPLAY SKIP: only one logical screen")
             if freezeSecond || excludeFirst { exit(77) }
         }
-        let selection = DisplaySelection(excluded: excludeFirst ? ["0"] : [])
         for (i, screen) in connected.enumerated() {
             let full = Overlay(frame: screen.frame, device: device)
             if full.window.frame != screen.frame { failed = true }
             full.close()
-            guard selection.includes(String(i)) else { continue }
+            if excludeFirst && i == 0 { continue }
             screens.append(screen.frame)
-            frames.append(NSRect(x: screen.frame.minX + 40, y: screen.frame.minY + 40,
-                                 width: 256, height: 144))
+            frames.append(Self.smallRect(on: screen))
         }
         if frames.count != connected.count - (excludeFirst ? 1 : 0) { failed = true }
     }
@@ -64,12 +67,12 @@ import GentleNightCore
         }
     }
 
-    func skipDraw(index: Int, frames: FrameTracker) -> Bool {
+    func skipDraw(index: Int, frames: FrameTracker, progress: Float) -> Bool {
         if freezeSecond && index == 1 && frames.lastSubmitted != nil {
             injected = true
             return true
         }
-        if unavailable && index == 0 && !injected {
+        if unavailable && index == 0 && progress == 1 && !injected {
             injected = true
             return true
         }

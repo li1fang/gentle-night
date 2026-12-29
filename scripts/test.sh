@@ -19,14 +19,20 @@ if [[ "${1:-}" == "--with-display" || "${1:-}" == "--full-screen" ]]; then
     .build/debug/GentleNight --self-test
     python3 scripts/test-windows.py
 elif [[ "${GITHUB_ACTIONS:-}" == true ]]; then
-    # Hosted workers may lack a Metal device. Never require a desktop session.
+    # Probe each capability. Do not put windows on a self-hosted runner.
     device=$(xcrun swift -e 'import Metal; print(MTLCreateSystemDefaultDevice() != nil)')
     if [[ "$device" == true ]]; then
         .build/debug/GentleNight --self-test
+        if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] && \
+            [[ "$(xcrun swift -e 'import AppKit; print(!NSScreen.screens.isEmpty)')" == true ]]; then
+            python3 scripts/test-windows.py
+        else
+            printf 'WINDOW SKIP: requires a GitHub-hosted graphical session.\n'
+        fi
     else
-        printf 'GPU SKIP: no default Metal device on this worker.\n'
+        printf 'GPU and WINDOW SKIP: no default Metal device on this worker.\n'
     fi
-    printf 'Audio and window checks skipped in CI.\n'
+    printf 'Audio and full-screen checks skipped in CI.\n'
 else
     printf 'Audio, GPU and window checks skipped. Use --with-display on a logged-in Mac.\n'
 fi

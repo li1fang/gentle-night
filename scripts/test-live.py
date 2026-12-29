@@ -9,7 +9,7 @@ process = subprocess.Popen([app, '--accelerated'], stdout=subprocess.PIPE, stder
 try:
     time.sleep(2)
     during = subprocess.check_output(['pmset', '-g', 'assertions'], text=True)
-    pattern = rf'pid\s+{process.pid}\('
+    pattern = rf'pid\s+{process.pid}\([^\n]*\bPreventUserIdleDisplaySleep\b'
     assert re.search(pattern, during), 'Temporary app power assertion not observed'
     output, _ = process.communicate(timeout=53)
     print(output, end='')

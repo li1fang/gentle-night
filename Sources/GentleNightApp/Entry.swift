@@ -31,8 +31,11 @@ import GentleNightCore
         DisplaySelection(excluded: Set(defaults.stringArray(forKey: "excludedDisplays") ?? []))
     }
     var selectedScreens: [NSScreen] {
-        let current = selection
-        return NSScreen.screens.filter { current.includes($0.displayKey) }
+        let current = smoke?.selection ?? selection
+        return NSScreen.screens.enumerated().compactMap { index, screen in
+            let key = smoke == nil ? screen.displayKey : String(index)
+            return current.includes(key) ? screen : nil
+        }
     }
     var now: Double { ProcessInfo.processInfo.systemUptime }
 
@@ -55,10 +58,12 @@ import GentleNightCore
         }
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
-        status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        status.button?.title = "☾"
-        rebuildMenu()
-        NotificationCenter.default.addObserver(self, selector: #selector(displayChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        if smoke == nil {
+            status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+            status.button?.title = "☾"
+            rebuildMenu()
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(displayChanged(_:)), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         sessionStart = now
         if let smoke {
             smoke.prepare(device: renderer.device)
@@ -131,30 +136,37 @@ import GentleNightCore
             setCursorHidden(activity.shouldHideCursor(requested: requested, recovering: recovering, pointerCovered: covered))
             let interval = recovering ? 1.0/60 : (previewStart != nil || smoke != nil ? 1.0/30 : 1)
             draw(progress: Float(u), recovering: recovering, time: time, interval: interval)
-            if accelerated && u == 1 && !sawBlack && !overlays.isEmpty && overlays.allSatisfy({ $0.frames.blackPresented }) {
+            if accelerated && previewStart == nil && !recovering && u == 1 && !sawBlack && !overlays.isEmpty && overlays.allSatisfy({ $0.frames.blackPresented }) {
                 sawBlack = true
                 print("LIVE SESSION: black presented on all \(overlays.count) selected displays.")
                 fflush(stdout)
             }
         } else { clear() }
-        let interval = u > 0 ? (recovering ? 1.0/60 : 0.1) : (smoke != nil || previewStart != nil ? 0.05 : 1)
+        let interval = !overlays.isEmpty ? (recovering ? 1.0/60 : 0.1) : (smoke != nil || previewStart != nil ? 0.05 : 1)
         scheduleTick(after: interval)
     }
     func draw(progress: Float, recovering: Bool, time: Double, interval: Double) {
         let uniforms = MaskUniforms(progress: progress, mode: mode, seed: seed)
         for (index, overlay) in overlays.enumerated() {
             guard overlay.frames.needsFrame(progress, now: time, interval: interval) else { continue }
-            if smoke?.skipDraw(index: index, frames: overlay.frames) == true { continue }
+            if smoke?.skipDraw(index: index, frames: overlay.frames, progress: progress) == true { continue }
+            let start = now
             let submitted = renderer.draw(view: overlay.view, uniforms: uniforms) { [weak overlay, weak smoke = self.smoke] timestamp in
                 guard let overlay, !overlay.frames.closed else { return }
                 if smoke?.dropConfirmation(index: index, progress: progress) == true { return }
                 overlay.frames.presented(progress, at: timestamp, recovering: recovering)
             }
-            if submitted { overlay.frames.submitted(progress, at: time) }
+            let end = now
+            if (smoke != nil || accelerated) && end - start > 0.1 {
+                print("Slow Metal draw on window \(index + 1), \(Int((end - start) * 1000)) ms")
+            }
+            if submitted { overlay.frames.submitted(progress, at: end) }
         }
     }
     func createOverlays() {
-        let frames = smoke?.frames ?? selectedScreens.map(\.frame)
+        let frames = selectedScreens.map { screen in
+            smoke == nil ? screen.frame : WindowSmoke.smallRect(on: screen)
+        }
         overlays = frames.map { Overlay(frame: $0, device: renderer.device) }
         for overlay in overlays { overlay.window.orderFrontRegardless() }
         smoke?.checkWindows(overlays)
@@ -242,9 +254,9 @@ import GentleNightCore
         case NSWorkspace.sessionDidBecomeActiveNotification: activity.set(.inactiveSession, blocked: false)
         default: return
         }
-        displayChanged()
+        displayChanged(notification)
     }
-    @objc func displayChanged() {
+    @objc func displayChanged(_ notification: Notification) {
         if smoke != nil {
             clear()
             print("WINDOW FAIL: display or session changed during smoke test.")
