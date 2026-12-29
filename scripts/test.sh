@@ -5,15 +5,30 @@ export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Develope
 mkdir -p test-results
 log="test-results/$(date -u +%Y%m%dT%H%M%SZ).log"
 exec > >(tee "$log") 2>&1
+for script in scripts/*.sh; do bash -n "$script"; done
+python3 - <<'CHECK'
+from pathlib import Path
+for script in Path("scripts").glob("*.py"):
+    compile(script.read_bytes(), str(script), "exec")
+CHECK
 xcrun swift test --disable-xctest
 xcrun swift build --product GentleNight
 python3 scripts/test-cli.py
 if [[ "${1:-}" == "--with-display" || "${1:-}" == "--full-screen" ]]; then
     python3 scripts/test-audio.py
     .build/debug/GentleNight --self-test
-    .build/debug/GentleNight --smoke-test
+    python3 scripts/test-windows.py
+elif [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    # Hosted workers may lack a Metal device. Never require a desktop session.
+    device=$(xcrun swift -e 'import Metal; print(MTLCreateSystemDefaultDevice() != nil)')
+    if [[ "$device" == true ]]; then
+        .build/debug/GentleNight --self-test
+    else
+        printf 'GPU SKIP: no default Metal device on this worker.\n'
+    fi
+    printf 'Audio and window checks skipped in CI.\n'
 else
-    printf 'GPU and small-window checks skipped; use --with-display on a logged-in Mac.\n'
+    printf 'Audio, GPU and window checks skipped. Use --with-display on a logged-in Mac.\n'
 fi
 bash scripts/build-app.sh
 codesign --verify --strict "dist/Gentle Night.app"
